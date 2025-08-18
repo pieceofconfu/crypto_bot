@@ -1,187 +1,164 @@
 import requests
 import time
 from datetime import datetime
+import pandas as pd
+import tkinter as tk
+from tkinter import ttk
+import threading
 
 # ========================
 # Config
 # ========================
-THRESHOLD_PCT = 0.5  # %0.5 üzerindeki fırsatları bildir
-INTERVAL_SEC = 5     # Kaç saniyede bir kontrol edilsin
-TIMEOUT = 5          # API timeout (saniye)
-
-# (İsteğe bağlı) Borsa komisyon varsayımları (yüzde cinsinden)
-FEES_PCT = {
-    "BinanceTR": 0.1,   # %0.10
-    "Paribu": 0.2,      # %0.20
-    "BTCTurk": 0.1,     # %0.10
-    "MEXC": 0.1         # %0.10
-}
+THRESHOLD_PCT = 0.5
+INTERVAL_SEC = 5
+TIMEOUT = 5
 
 session = requests.Session()
 
 # ========================
-# Borsa İstemcileri (Dinamik coin listeleri)
+# Borsa Fonksiyonları TL Fiyat
 # ========================
-
 def list_binancetr():
-    url = "https://api.binance.com/api/v3/exchangeInfo"
-    r = session.get(url, timeout=TIMEOUT)
-    data = r.json()
-    coins = {}
-    for s in data.get("symbols", []):
-        if s.get("quoteAsset") == "TRY" and s.get("status") == "TRADING":
-            base = s.get("baseAsset")
-            symbol = s.get("symbol")
-            coins[base] = symbol
-    return coins
-
-def fetch_binancetr(symbol):
-    r = session.get(f"https://api.binance.com/api/v3/ticker/price?symbol={symbol}", timeout=TIMEOUT)
-    return float(r.json().get("price", 0))
-
-
-def list_paribu():
-    url = "https://www.paribu.com/ticker"
-    r = session.get(url, timeout=TIMEOUT)
-    data = r.json()
-    coins = {}
-    for k in data.keys():
-        if k.endswith("_TL"):
-            base = k.split("_")[0]
-            coins[base] = k
-    return coins
-
-def fetch_paribu(symbol):
-    r = session.get("https://www.paribu.com/ticker", timeout=TIMEOUT)
-    data = r.json()
-    return float(data.get(symbol, {}).get("last", 0))
-
+    try:
+        url = "https://api.binance.com/api/v3/ticker/price"
+        data = session.get(url, timeout=TIMEOUT).json()
+        coins = {item['symbol'].replace('TRY',''): item['symbol'] for item in data if item['symbol'].endswith('TRY') and float(item['price'])>0}
+        print(f"✅ BinanceTR: {len(coins)} coin")
+        return coins
+    except Exception as e:
+        print("BinanceTR error:", e)
+        return {}
 
 def list_btcturk():
-    url = "https://api.btcturk.com/api/v2/ticker"
-    r = session.get(url, timeout=TIMEOUT)
-    data = r.json().get("data", [])
-    coins = {}
-    for item in data:
-        pair = item.get("pair")
-        if pair and pair.endswith("TRY"):
-            base = pair.replace("TRY", "")
-            coins[base] = pair
-    return coins
-
-def fetch_btcturk(symbol):
-    r = session.get("https://api.btcturk.com/api/v2/ticker", timeout=TIMEOUT)
-    data = r.json().get("data", [])
-    for item in data:
-        if item.get("pair") == symbol:
-            return float(item.get("last", 0))
-    return 0
-
+    try:
+        url = "https://api.btcturk.com/api/v2/ticker"
+        data = session.get(url, timeout=TIMEOUT).json()['data']
+        coins = {item['pair'].replace('TRY',''): item['pair'] for item in data if item['pair'].endswith('TRY') and float(item['last'])>0}
+        print(f"✅ BTCTurk: {len(coins)} coin")
+        return coins
+    except Exception as e:
+        print("BTCTurk error:", e)
+        return {}
 
 def list_mexc():
-    url = "https://www.mexc.com/open/api/v2/market/ticker"
-    r = session.get(url, timeout=TIMEOUT)
-    data = r.json()
-    coins = {}
-    items = data.get("data", []) if isinstance(data, dict) else []
-    for item in items:
-        symbol = item.get("symbol")
-        if symbol and symbol.lower().endswith("_try"):
-            base = symbol.split("_")[0].upper()
-            coins[base] = symbol
-    return coins
+    try:
+        url = "https://www.mexc.com/open/api/v2/market/ticker"
+        data = session.get(url, timeout=TIMEOUT).json()
+        items = data.get('data', [])
+        coins = {item['symbol'].replace('_TRY','').upper(): item['symbol'] for item in items if item['symbol'].lower().endswith('_try') and float(item['last'])>0}
+        print(f"✅ MEXC: {len(coins)} coin")
+        return coins
+    except Exception as e:
+        print("MEXC error:", e)
+        return {}
 
-def fetch_mexc(symbol):
-    r = session.get(f"https://www.mexc.com/open/api/v2/market/ticker?symbol={symbol}", timeout=TIMEOUT)
-    data = r.json()
-    arr = data.get("data", []) if isinstance(data, dict) else []
-    if arr:
-        return float(arr[0].get("last", 0))
-    return 0
+def list_paribu():
+    try:
+        url = "https://www.paribu.com/ticker"
+        data = session.get(url, timeout=TIMEOUT).json()
+        coins = {k.replace('_TL',''): k for k,v in data.items() if k.endswith('_TL') and float(v.get('last',0))>0}
+        print(f"✅ Paribu: {len(coins)} coin")
+        return coins
+    except Exception as e:
+        print("Paribu error:", e)
+        return {}
 
 # ========================
-# Dinamik Coin Kesimi
+# Fetch Price TL Bazlı
 # ========================
+def fetch_price(exchange, symbol):
+    try:
+        if exchange=='BinanceTR':
+            price = float(session.get(f"https://api.binance.com/api/v3/ticker/price?symbol={symbol}", timeout=TIMEOUT).json()['price'])
+            return price
+        elif exchange=='BTCTurk':
+            data = session.get("https://api.btcturk.com/api/v2/ticker", timeout=TIMEOUT).json()['data']
+            for item in data:
+                if item['pair']==symbol: return float(item['last'])
+            return 0
+        elif exchange=='MEXC':
+            r = session.get(f"https://www.mexc.com/open/api/v2/market/ticker?symbol={symbol}", timeout=TIMEOUT).json()
+            items = r.get('data', [])
+            if items: return float(items[0]['last'])
+            return 0
+        elif exchange=='Paribu':
+            data = session.get("https://www.paribu.com/ticker", timeout=TIMEOUT).json()
+            return float(data.get(symbol, {}).get('last',0))
+        else:
+            return 0
+    except:
+        return 0
 
+# ========================
+# Coin Listesi (BinanceTR Bazlı)
+# ========================
 def get_all_coins():
-    # Ortak coin bulmak yerine tüm coinleri listele
     binance_coins = list_binancetr()
-    paribu_coins = list_paribu()
+    if not binance_coins:
+        print("⚠️ BinanceTR'den veri alınamadı!")
+        return set(), {}, {}, {}, {}
     btcturk_coins = list_btcturk()
     mexc_coins = list_mexc()
-
-    # Anahtarların birleşimi (sadece mevcut olanları alıyoruz)
-    all_coins = set(binance_coins.keys()) | set(paribu_coins.keys()) | set(btcturk_coins.keys()) | set(mexc_coins.keys())
-
-    return all_coins, binance_coins, paribu_coins, btcturk_coins, mexc_coins
+    paribu_coins = list_paribu()
+    return set(binance_coins.keys()), binance_coins, btcturk_coins, mexc_coins, paribu_coins
 
 # ========================
-# Çekirdek Mantık
+# Arbitraj Hesaplama
 # ========================
-
 def best_spread(prices):
-    if not prices:
-        return None
     low_ex = min(prices, key=prices.get)
     high_ex = max(prices, key=prices.get)
-    low = prices[low_ex]
-    high = prices[high_ex]
+    low, high = prices[low_ex], prices[high_ex]
     diff = high - low
-    pct = (diff / low) * 100 if low > 0 else 0.0
+    pct = (diff/low)*100 if low>0 else 0
     return low_ex, high_ex, low, high, diff, pct
 
+# ========================
+# UI Setup
+# ========================
+root = tk.Tk()
+root.title("Coin Arbitraj TL")
+root.geometry("1200x500")
+frame = ttk.Frame(root, padding=10)
+frame.pack(fill=tk.BOTH, expand=True)
+columns = ("Coin","BinanceTR","BTCTurk","MEXC","Paribu","Low","High","Diff","Pct")
+tree = ttk.Treeview(frame, columns=columns, show="headings")
+tree.pack(fill=tk.BOTH, expand=True)
+for col in columns:
+    tree.heading(col, text=col)
+    tree.column(col, width=120, anchor="center")
 
+def sort_column(col, reverse=False):
+    l = [(tree.set(k,col),k) for k in tree.get_children('')]
+    try: l.sort(key=lambda t: float(t[0]), reverse=reverse)
+    except: l.sort(key=lambda t: t[0], reverse=reverse)
+    for index,(val,k) in enumerate(l): tree.move(k,'',index)
+    tree.heading(col, text=col, command=lambda: sort_column(col, not reverse))
+
+for col in columns: tree.heading(col, text=col, command=lambda _col=col: sort_column(_col, False))
+
+# ========================
+# Veri Güncelleme
+# ========================
 def run_once():
-    all_coins, binance_coins, paribu_coins, btcturk_coins, mexc_coins = get_all_coins()
-    print(f"\n[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Fiyat anlık görüntü:")
-    print(f"Kontrol edilen coinler: {all_coins}")
-
-    best_overall = None
-
+    all_coins, binance_coins, btcturk_coins, mexc_coins, paribu_coins = get_all_coins()
+    tree.delete(*tree.get_children())
+    excel_data = []
     for coin in all_coins:
         prices = {}
-        try: prices["BinanceTR"] = fetch_binancetr(binance_coins.get(coin, ""))
-        except: pass
-        try: prices["Paribu"] = fetch_paribu(paribu_coins.get(coin, ""))
-        except: pass
-        try: prices["BTCTurk"] = fetch_btcturk(btcturk_coins.get(coin, ""))
-        except: pass
-        try: prices["MEXC"] = fetch_mexc(mexc_coins.get(coin, ""))
-        except: pass
-
-        if len(prices) < 2:
-            continue
-
+        if coin in binance_coins: prices['BinanceTR'] = fetch_price('BinanceTR', binance_coins[coin])
+        if prices.get('BinanceTR',0)==0: continue
+        if coin in btcturk_coins: prices['BTCTurk'] = fetch_price('BTCTurk', btcturk_coins[coin])
+        if coin in mexc_coins: prices['MEXC'] = fetch_price('MEXC', mexc_coins[coin])
+        if coin in paribu_coins: prices['Paribu'] = fetch_price('Paribu', paribu_coins[coin])
+        if not prices or any(p==0 for p in prices.values()): continue
         low_ex, high_ex, low, high, diff, pct = best_spread(prices)
-        print(f"  {coin:<6}: " + " | ".join([f"{ex}:{p:.2f}₺" for ex,p in prices.items()]))
+        tree.insert('', tk.END, values=(coin, prices.get('BinanceTR',0), prices.get('BTCTurk',0), prices.get('MEXC',0), prices.get('Paribu',0), low, high, round(diff,4), round(pct,2)))
+        excel_data.append({'Coin':coin, **prices,'Low':low,'High':high,'Diff':diff,'Pct':pct})
+    if excel_data:
+        pd.DataFrame(excel_data).to_excel('arbitraj.xlsx', index=False)
+    root.after(INTERVAL_SEC*1000, lambda: threading.Thread(target=run_once).start())
 
-        if pct > THRESHOLD_PCT:
-            item = {
-                "coin": coin,
-                "low_ex": low_ex,
-                "high_ex": high_ex,
-                "low": low,
-                "high": high,
-                "diff": diff,
-                "pct": pct
-            }
-            if best_overall is None or item["pct"] > best_overall["pct"]:
-                best_overall = item
-
-    if best_overall:
-        print("\n🔥 En iyi arbitraj fırsatı!\n" \
-              f"  Coin       : {best_overall['coin']}\n" \
-              f"  Ucuz borsa : {best_overall['low_ex']} → {best_overall['low']:.2f} ₺\n" \
-              f"  Pahalı     : {best_overall['high_ex']} → {best_overall['high']:.2f} ₺\n" \
-              f"  Fark       : {best_overall['diff']:.2f} ₺ (%{best_overall['pct']:.2f})\n")
-    else:
-        print("\nArbitraj fırsatı yok.")
-
-if __name__ == "__main__":
-    print("Dinamik coin arbitraj botu çalışıyor... (Ctrl+C ile durdur)")
-    try:
-        while True:
-            run_once()
-            time.sleep(INTERVAL_SEC)
-    except KeyboardInterrupt:
-        print("\nDurduruldu.")
+if __name__=='__main__':
+    threading.Thread(target=run_once).start()
+    root.mainloop()
