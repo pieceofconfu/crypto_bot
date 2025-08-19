@@ -1,164 +1,183 @@
 import requests
-import time
-from datetime import datetime
-import pandas as pd
 import tkinter as tk
 from tkinter import ttk
-import threading
 
-# ========================
-# Config
-# ========================
-THRESHOLD_PCT = 0.5
-INTERVAL_SEC = 5
-TIMEOUT = 5
-
+TIMEOUT = 10
 session = requests.Session()
 
-# ========================
-# Borsa Fonksiyonları TL Fiyat
-# ========================
+
+# ---------------- API Fonksiyonları ---------------- #
+
 def list_binancetr():
+    url = "https://api.binance.tr/api/v3/ticker/price"
     try:
-        url = "https://api.binance.com/api/v3/ticker/price"
-        data = session.get(url, timeout=TIMEOUT).json()
-        coins = {item['symbol'].replace('TRY',''): item['symbol'] for item in data if item['symbol'].endswith('TRY') and float(item['price'])>0}
+        r = session.get(url, timeout=TIMEOUT)
+        data = r.json()
+        coins = {}
+        for item in data:
+            symbol = item["symbol"]
+            if symbol.endswith("TRY"):  # sadece TL pariteleri al
+                base = symbol.replace("TRY", "")
+                price = float(item["price"])
+                coins[base] = price
         print(f"✅ BinanceTR: {len(coins)} coin")
         return coins
     except Exception as e:
         print("BinanceTR error:", e)
         return {}
 
+
+
 def list_btcturk():
+    """BTCTurk coinleri (TL bazında)"""
+    url = "https://api.btcturk.com/api/v2/ticker"
     try:
-        url = "https://api.btcturk.com/api/v2/ticker"
-        data = session.get(url, timeout=TIMEOUT).json()['data']
-        coins = {item['pair'].replace('TRY',''): item['pair'] for item in data if item['pair'].endswith('TRY') and float(item['last'])>0}
+        data = session.get(url, timeout=TIMEOUT).json()
+        coins = {}
+        for item in data["data"]:
+            if item["pair"].endswith("TRY"):
+                base = item["pair"].replace("TRY", "")
+                coins[base] = float(item["last"])
         print(f"✅ BTCTurk: {len(coins)} coin")
         return coins
     except Exception as e:
         print("BTCTurk error:", e)
         return {}
 
-def list_mexc():
-    try:
-        url = "https://www.mexc.com/open/api/v2/market/ticker"
-        data = session.get(url, timeout=TIMEOUT).json()
-        items = data.get('data', [])
-        coins = {item['symbol'].replace('_TRY','').upper(): item['symbol'] for item in items if item['symbol'].lower().endswith('_try') and float(item['last'])>0}
-        print(f"✅ MEXC: {len(coins)} coin")
-        return coins
-    except Exception as e:
-        print("MEXC error:", e)
-        return {}
 
 def list_paribu():
+    """Paribu coinleri (TL bazında)"""
+    url = "https://www.paribu.com/ticker"
     try:
-        url = "https://www.paribu.com/ticker"
         data = session.get(url, timeout=TIMEOUT).json()
-        coins = {k.replace('_TL',''): k for k,v in data.items() if k.endswith('_TL') and float(v.get('last',0))>0}
+        coins = {}
+        for k, v in data.items():
+            if k.endswith("_TL"):
+                base = k.replace("_TL", "")
+                coins[base] = float(v["last"])
         print(f"✅ Paribu: {len(coins)} coin")
         return coins
     except Exception as e:
         print("Paribu error:", e)
         return {}
 
-# ========================
-# Fetch Price TL Bazlı
-# ========================
-def fetch_price(exchange, symbol):
+
+def list_mexc():
+    """MEXC coinleri (TL bazında)"""
+    url = "https://www.mexc.com/open/api/v2/market/ticker"
     try:
-        if exchange=='BinanceTR':
-            price = float(session.get(f"https://api.binance.com/api/v3/ticker/price?symbol={symbol}", timeout=TIMEOUT).json()['price'])
-            return price
-        elif exchange=='BTCTurk':
-            data = session.get("https://api.btcturk.com/api/v2/ticker", timeout=TIMEOUT).json()['data']
-            for item in data:
-                if item['pair']==symbol: return float(item['last'])
-            return 0
-        elif exchange=='MEXC':
-            r = session.get(f"https://www.mexc.com/open/api/v2/market/ticker?symbol={symbol}", timeout=TIMEOUT).json()
-            items = r.get('data', [])
-            if items: return float(items[0]['last'])
-            return 0
-        elif exchange=='Paribu':
-            data = session.get("https://www.paribu.com/ticker", timeout=TIMEOUT).json()
-            return float(data.get(symbol, {}).get('last',0))
-        else:
-            return 0
-    except:
-        return 0
+        data = session.get(url, timeout=TIMEOUT).json()
+        coins = {}
+        for item in data["data"]:
+            symbol = item["symbol"]
+            if symbol.endswith("_TRY"):
+                base = symbol.replace("_TRY", "").upper()
+                coins[base] = float(item["last"])
+        print(f"✅ MEXC: {len(coins)} coin")
+        return coins
+    except Exception as e:
+        print("MEXC error:", e)
+        return {}
 
-# ========================
-# Coin Listesi (BinanceTR Bazlı)
-# ========================
+
+# ---------------- Ana Fonksiyon ---------------- #
+
 def get_all_coins():
-    binance_coins = list_binancetr()
-    if not binance_coins:
-        print("⚠️ BinanceTR'den veri alınamadı!")
-        return set(), {}, {}, {}, {}
-    btcturk_coins = list_btcturk()
-    mexc_coins = list_mexc()
-    paribu_coins = list_paribu()
-    return set(binance_coins.keys()), binance_coins, btcturk_coins, mexc_coins, paribu_coins
+    binance = list_binancetr()
+    btcturk = list_btcturk()
+    paribu = list_paribu()
+    mexc = list_mexc()
 
-# ========================
-# Arbitraj Hesaplama
-# ========================
-def best_spread(prices):
-    low_ex = min(prices, key=prices.get)
-    high_ex = max(prices, key=prices.get)
-    low, high = prices[low_ex], prices[high_ex]
-    diff = high - low
-    pct = (diff/low)*100 if low>0 else 0
-    return low_ex, high_ex, low, high, diff, pct
+    all_coins = {}
+    bases = set(binance.keys()) | set(btcturk.keys()) | set(paribu.keys()) | set(mexc.keys())
+    for base in bases:
+        all_coins[base] = {
+            "BinanceTR": binance.get(base),
+            "BTCTurk": btcturk.get(base),
+            "Paribu": paribu.get(base),
+            "MEXC": mexc.get(base),
+        }
+    print(f"Bulunan coin sayısı: {len(all_coins)}")
+    return all_coins
 
-# ========================
-# UI Setup
-# ========================
-root = tk.Tk()
-root.title("Coin Arbitraj TL")
-root.geometry("1200x500")
-frame = ttk.Frame(root, padding=10)
-frame.pack(fill=tk.BOTH, expand=True)
-columns = ("Coin","BinanceTR","BTCTurk","MEXC","Paribu","Low","High","Diff","Pct")
-tree = ttk.Treeview(frame, columns=columns, show="headings")
-tree.pack(fill=tk.BOTH, expand=True)
-for col in columns:
-    tree.heading(col, text=col)
-    tree.column(col, width=120, anchor="center")
 
-def sort_column(col, reverse=False):
-    l = [(tree.set(k,col),k) for k in tree.get_children('')]
-    try: l.sort(key=lambda t: float(t[0]), reverse=reverse)
-    except: l.sort(key=lambda t: t[0], reverse=reverse)
-    for index,(val,k) in enumerate(l): tree.move(k,'',index)
-    tree.heading(col, text=col, command=lambda: sort_column(col, not reverse))
+# ---------------- UI Fonksiyonları ---------------- #
 
-for col in columns: tree.heading(col, text=col, command=lambda _col=col: sort_column(_col, False))
-
-# ========================
-# Veri Güncelleme
-# ========================
-def run_once():
-    all_coins, binance_coins, btcturk_coins, mexc_coins, paribu_coins = get_all_coins()
+def calculate_and_show():
     tree.delete(*tree.get_children())
-    excel_data = []
-    for coin in all_coins:
-        prices = {}
-        if coin in binance_coins: prices['BinanceTR'] = fetch_price('BinanceTR', binance_coins[coin])
-        if prices.get('BinanceTR',0)==0: continue
-        if coin in btcturk_coins: prices['BTCTurk'] = fetch_price('BTCTurk', btcturk_coins[coin])
-        if coin in mexc_coins: prices['MEXC'] = fetch_price('MEXC', mexc_coins[coin])
-        if coin in paribu_coins: prices['Paribu'] = fetch_price('Paribu', paribu_coins[coin])
-        if not prices or any(p==0 for p in prices.values()): continue
-        low_ex, high_ex, low, high, diff, pct = best_spread(prices)
-        tree.insert('', tk.END, values=(coin, prices.get('BinanceTR',0), prices.get('BTCTurk',0), prices.get('MEXC',0), prices.get('Paribu',0), low, high, round(diff,4), round(pct,2)))
-        excel_data.append({'Coin':coin, **prices,'Low':low,'High':high,'Diff':diff,'Pct':pct})
-    if excel_data:
-        pd.DataFrame(excel_data).to_excel('arbitraj.xlsx', index=False)
-    root.after(INTERVAL_SEC*1000, lambda: threading.Thread(target=run_once).start())
+    all_coins = get_all_coins()
 
-if __name__=='__main__':
-    threading.Thread(target=run_once).start()
-    root.mainloop()
+    rows = []
+    for base, prices in all_coins.items():
+        valid_prices = {k: v for k, v in prices.items() if v is not None}
+        if len(valid_prices) < 2:
+            continue
+
+        min_ex = min(valid_prices, key=valid_prices.get)
+        max_ex = max(valid_prices, key=valid_prices.get)
+
+        buy_price = valid_prices[min_ex]
+        sell_price = valid_prices[max_ex]
+        profit_pct = ((sell_price - buy_price) / buy_price) * 100 if buy_price > 0 else 0
+
+        rows.append((base,
+                     f"{buy_price:.2f} ({min_ex})",
+                     f"{sell_price:.2f} ({max_ex})",
+                     profit_pct))
+
+    # Varsayılan olarak kar yüzdesine göre büyükten küçüğe sırala
+    rows.sort(key=lambda x: x[3], reverse=True)
+
+    for r in rows:
+        tree.insert("", "end", values=(r[0], r[1], r[2], f"{r[3]:.2f}%"))
+
+
+def treeview_sort_column(tv, col, reverse):
+    """Treeview sıralama fonksiyonu (kolon başlığına tıklayınca çalışır)"""
+    l = [(tv.set(k, col), k) for k in tv.get_children('')]
+
+    # Eğer %Kar kolonunu sıralıyorsak yüzde işaretini temizle
+    if col == "Kar %":
+        l = [(float(v.replace("%", "")), k) for v, k in l]
+    else:
+        # sayısal değer yakalamaya çalış
+        new_list = []
+        for v, k in l:
+            try:
+                num = float(v.split()[0])
+                new_list.append((num, k))
+            except:
+                new_list.append((v, k))
+        l = new_list
+
+    l.sort(reverse=reverse)
+    for index, (val, k) in enumerate(l):
+        tv.move(k, '', index)
+
+    # Başlık tekrar tıklanınca tersine sıralasın
+    tv.heading(col, command=lambda: treeview_sort_column(tv, col, not reverse))
+
+
+# ---------------- Main UI ---------------- #
+
+root = tk.Tk()
+root.title("Arbitraj Takip (TL Bazında)")
+root.geometry("700x500")
+
+frame = ttk.Frame(root)
+frame.pack(fill="both", expand=True)
+
+columns = ("Coin", "En Ucuz", "En Pahalı", "Kar %")
+tree = ttk.Treeview(frame, columns=columns, show="headings")
+for col in columns:
+    tree.heading(col, text=col, command=lambda _col=col: treeview_sort_column(tree, _col, False))
+    tree.column(col, width=150)
+tree.pack(fill="both", expand=True)
+
+btn = ttk.Button(root, text="Yenile", command=calculate_and_show)
+btn.pack(pady=10)
+
+# ilk başta otomatik yükle
+calculate_and_show()
+
+root.mainloop()
