@@ -4,7 +4,7 @@ from tkinter import ttk
 
 TIMEOUT = 10
 session = requests.Session()
-
+REFRESH_INTERVAL_MS = 3000  # 3 saniye
 
 # ---------------- API Fonksiyonları ---------------- #
 
@@ -16,7 +16,7 @@ def list_binancetr():
         coins = {}
         for item in data:
             symbol = item["symbol"]
-            if symbol.endswith("TRY"):  # sadece TL pariteleri al
+            if symbol.endswith("TRY"):
                 base = symbol.replace("TRY", "")
                 price = float(item["price"])
                 coins[base] = price
@@ -26,10 +26,7 @@ def list_binancetr():
         print("BinanceTR error:", e)
         return {}
 
-
-
 def list_btcturk():
-    """BTCTurk coinleri (TL bazında)"""
     url = "https://api.btcturk.com/api/v2/ticker"
     try:
         data = session.get(url, timeout=TIMEOUT).json()
@@ -44,9 +41,7 @@ def list_btcturk():
         print("BTCTurk error:", e)
         return {}
 
-
 def list_paribu():
-    """Paribu coinleri (TL bazında)"""
     url = "https://www.paribu.com/ticker"
     try:
         data = session.get(url, timeout=TIMEOUT).json()
@@ -61,9 +56,7 @@ def list_paribu():
         print("Paribu error:", e)
         return {}
 
-
 def list_mexc():
-    """MEXC coinleri (TL bazında)"""
     url = "https://www.mexc.com/open/api/v2/market/ticker"
     try:
         data = session.get(url, timeout=TIMEOUT).json()
@@ -78,9 +71,6 @@ def list_mexc():
     except Exception as e:
         print("MEXC error:", e)
         return {}
-
-
-# ---------------- Ana Fonksiyon ---------------- #
 
 def get_all_coins():
     binance = list_binancetr()
@@ -99,7 +89,6 @@ def get_all_coins():
         }
     print(f"Bulunan coin sayısı: {len(all_coins)}")
     return all_coins
-
 
 # ---------------- UI Fonksiyonları ---------------- #
 
@@ -125,22 +114,16 @@ def calculate_and_show():
                      f"{sell_price:.2f} ({max_ex})",
                      profit_pct))
 
-    # Varsayılan olarak kar yüzdesine göre büyükten küçüğe sırala
     rows.sort(key=lambda x: x[3], reverse=True)
 
     for r in rows:
         tree.insert("", "end", values=(r[0], r[1], r[2], f"{r[3]:.2f}%"))
 
-
 def treeview_sort_column(tv, col, reverse):
-    """Treeview sıralama fonksiyonu (kolon başlığına tıklayınca çalışır)"""
     l = [(tv.set(k, col), k) for k in tv.get_children('')]
-
-    # Eğer %Kar kolonunu sıralıyorsak yüzde işaretini temizle
     if col == "Kar %":
         l = [(float(v.replace("%", "")), k) for v, k in l]
     else:
-        # sayısal değer yakalamaya çalış
         new_list = []
         for v, k in l:
             try:
@@ -149,14 +132,14 @@ def treeview_sort_column(tv, col, reverse):
             except:
                 new_list.append((v, k))
         l = new_list
-
     l.sort(reverse=reverse)
     for index, (val, k) in enumerate(l):
         tv.move(k, '', index)
-
-    # Başlık tekrar tıklanınca tersine sıralasın
     tv.heading(col, command=lambda: treeview_sort_column(tv, col, not reverse))
 
+def auto_refresh():
+    calculate_and_show()
+    root.after(REFRESH_INTERVAL_MS, auto_refresh)
 
 # ---------------- Main UI ---------------- #
 
@@ -177,7 +160,7 @@ tree.pack(fill="both", expand=True)
 btn = ttk.Button(root, text="Yenile", command=calculate_and_show)
 btn.pack(pady=10)
 
-# ilk başta otomatik yükle
-calculate_and_show()
+# İlk otomatik yenilemeyi başlat
+root.after(REFRESH_INTERVAL_MS, auto_refresh)
 
 root.mainloop()
