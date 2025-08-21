@@ -1,7 +1,12 @@
 import requests
 import tkinter as tk
 from tkinter import ttk
+import winsound
+import webbrowser
 
+ALERT_THRESHOLD = 1.0  # %1 net kar üstü olunca alarm
+EXCLUDED_COINS = {"EOS", "ENJ", "NEO"}
+last_alerts = {}  # { "BTC": 2.35, "ETH": 1.12 } gibi kayıt tutar
 TIMEOUT = 10
 session = requests.Session()
 REFRESH_INTERVAL_MS = 3000  # 3 saniye
@@ -94,9 +99,20 @@ def get_all_coins():
 
 def calculate_and_show():
     tree.delete(*tree.get_children())
-    all_coins = get_all_coins()
+    # Sadece Paribu ve BTCTurk alıyoruz
+    btcturk = list_btcturk()
+    paribu = list_paribu()
+
+    all_coins = {}
+    bases = set(btcturk.keys()) | set(paribu.keys())
+    for base in bases:
+        all_coins[base] = {
+            "BTCTurk": btcturk.get(base),
+            "Paribu": paribu.get(base),
+        }
 
     rows = []
+
     for base, prices in all_coins.items():
         valid_prices = {k: v for k, v in prices.items() if v is not None}
         if len(valid_prices) < 2:
@@ -107,7 +123,26 @@ def calculate_and_show():
 
         buy_price = valid_prices[min_ex]
         sell_price = valid_prices[max_ex]
-        profit_pct = ((sell_price - buy_price) / buy_price) * 100 if buy_price > 0 else 0
+
+        # Komisyon hesapla
+        buy_cost = buy_price * 1.0025   # %0.25 ekle
+        sell_revenue = sell_price * 0.9965  # %0.35 düş
+
+        profit_pct = ((sell_revenue - buy_cost) / buy_cost) * 100 if buy_cost > 0 else 0
+        profit_pct = round(profit_pct, 2)
+
+        # Alarm kontrolü (sadece Paribu alım için site aç)
+        if (
+            profit_pct > ALERT_THRESHOLD
+            and base.upper() not in EXCLUDED_COINS
+            and last_alerts.get(base) != profit_pct
+        ):
+            winsound.Beep(1200, 150)  # kısa bip
+            last_alerts[base] = profit_pct
+
+            if min_ex.lower() == "paribu":
+                url = f"https://www.paribu.com/markets/{base.lower()}_tl"
+                webbrowser.open_new_tab(url)
 
         rows.append((base,
                      f"{buy_price:.2f} ({min_ex})",
@@ -115,9 +150,10 @@ def calculate_and_show():
                      profit_pct))
 
     rows.sort(key=lambda x: x[3], reverse=True)
-
     for r in rows:
         tree.insert("", "end", values=(r[0], r[1], r[2], f"{r[3]:.2f}%"))
+
+
 
 def treeview_sort_column(tv, col, reverse):
     l = [(tv.set(k, col), k) for k in tv.get_children('')]
