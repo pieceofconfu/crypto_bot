@@ -11,8 +11,8 @@ warnings.filterwarnings('ignore')
 # ==========================================
 # TELEGRAM AYARLARI 
 # ==========================================
-TELEGRAM_TOKEN = "8780192222:AAFvgZA70r6dDkqQYFBYavFxXB1-YP-E4fU"
-TELEGRAM_CHAT_ID = "1469930097"
+TELEGRAM_TOKEN = "buraya api giriniz"
+TELEGRAM_CHAT_ID = "buraya chat id giriniz"
 
 def send_telegram_message(mesaj):
     """Telegram üzerinden anlık bildirim gönderir"""
